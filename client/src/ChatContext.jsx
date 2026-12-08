@@ -1,32 +1,51 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { socket } from './socket';
 import { useAuth } from './AuthContext';
+import { fetchBarterProposals, fetchListings } from './api';
 import ChatModal from './components/ChatModal';
-import Inbox from './components/Inbox';
+import SideDrawer from './components/SideDrawer';
 
 const ChatContext = createContext(null);
-
 const byUpdated = (a, b) => new Date(b.updatedAt) - new Date(a.updatedAt);
 
 export function ChatProvider({ children }) {
   const { user } = useAuth();
-  const [panel, setPanel] = useState(null); 
-  const [active, setActive] = useState(null); 
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerTab, setDrawerTab] = useState('messages');
+  const [active, setActive] = useState(null);
   const [conversations, setConversations] = useState([]);
+  const [proposals, setProposals] = useState([]);
+  const [unansweredComments, setUnansweredComments] = useState(0);
   const [toast, setToast] = useState(null);
   const activeIdRef = useRef(null);
 
   useEffect(() => {
-    activeIdRef.current = panel === 'chat' && active ? active.id : null;
-  }, [panel, active]);
+    activeIdRef.current = active ? active.id : null;
+  }, [active]);
 
-  
   useEffect(() => {
     if (!user) {
       setConversations([]);
-      setPanel(null);
+      setProposals([]);
+      setUnansweredComments(0);
+      setDrawerOpen(false);
       setActive(null);
       return;
+    }
+
+    fetchBarterProposals().then(setProposals).catch(() => {});
+
+    async function loadUnansweredComments() {
+      try {
+        const { items } = await fetchListings({ sellerId: user.id, limit: 100, offset: 0 });
+        const count = items.reduce(
+          (sum, item) => sum + (item.comments || []).filter((c) => !c.reply).length,
+          0
+        );
+        setUnansweredComments(count);
+      } catch {
+        // ignore
+      }
     }
 
     function loadConversations() {
@@ -34,23 +53,47 @@ export function ChatProvider({ children }) {
         if (res?.ok) setConversations(res.conversations);
       });
     }
+
     function onUpdated(view) {
       setConversations((prev) => [view, ...prev.filter((c) => c.id !== view.id)].sort(byUpdated));
     }
+
     function onNotify(n) {
-      if (activeIdRef.current === n.conversationId) return; // этот диалог уже открыт
+      if (activeIdRef.current === n.conversationId) return;
       setToast({ conversationId: n.conversationId, text: `${n.fromEmail}: ${n.text}` });
     }
+
+    function onBarterUpdated({ proposal, notice }) {
+      setProposals((prev) => {
+        const exists = prev.some((p) => p.id === proposal.id);
+        return exists ? prev.map((p) => (p.id === proposal.id ? proposal : p)) : [proposal, ...prev];
+      });
+      if (notice) setToast({ tab: 'proposals', text: notice });
+      loadConversations();
+    }
+
+    function onNewComment({ listingTitle, comment }) {
+      setUnansweredComments((c) => c + 1);
+      setToast({ text: `Новый вопрос к «${listingTitle}»: ${comment.text.slice(0, 60)}` });
+    }
+
+    loadUnansweredComments();
+    window.addEventListener('comments:changed', loadUnansweredComments);
 
     socket.on('connect', loadConversations);
     socket.on('conversation:updated', onUpdated);
     socket.on('notify', onNotify);
+    socket.on('barter:updated', onBarterUpdated);
+    socket.on('comment:new', onNewComment);
     socket.connect();
 
     return () => {
+      window.removeEventListener('comments:changed', loadUnansweredComments);
       socket.off('connect', loadConversations);
       socket.off('conversation:updated', onUpdated);
       socket.off('notify', onNotify);
+      socket.off('barter:updated', onBarterUpdated);
+      socket.off('comment:new', onNewComment);
       socket.disconnect();
     };
   }, [user?.id]);
@@ -61,57 +104,84 @@ export function ChatProvider({ children }) {
     return () => clearTimeout(timer);
   }, [toast]);
 
+  function openDrawer(tab = 'messages') {
+    setDrawerTab(tab);
+    setDrawerOpen(true);
+  }
+
   function startChat(listing) {
     socket.emit('conversation:start', listing.id, (res) => {
       if (!res?.ok) return setToast({ text: res?.error || 'Не удалось открыть чат' });
       setActive(res.conversation);
-      setPanel('chat');
     });
   }
 
   function openConversation(conv) {
     setActive(conv);
-    setPanel('chat');
   }
 
   function onToastClick() {
-    const conv = conversations.find((c) => c.id === toast?.conversationId);
-    if (conv) openConversation(conv);
+    if (toast?.tab) {
+      openDrawer(toast.tab);
+    } else if (toast?.conversationId) {
+      const conv = conversations.find((c) => c.id === toast.conversationId);
+      if (conv) openConversation(conv);
+    }
     setToast(null);
   }
 
-  const unreadTotal = conversations.reduce((sum, c) => sum + c.unread, 0);
+  const unreadChats = conversations.reduce((sum, c) => sum + (c.unread || 0), 0);
+  const pendingProposals = user
+    ? proposals.filter(
+        (p) =>
+          p.status === 'pending' &&
+          p.steps.some((s) => String(s.userId) === String(user.id) && s.status === 'pending')
+      ).length
+    : 0;
+  const unreadTotal = unreadChats + pendingProposals;
 
   return (
-    <ChatContext.Provider value={{ startChat, openInbox: () => setPanel('inbox'), unreadTotal }}>
+    <ChatContext.Provider
+      value={{
+        startChat,
+        openInbox: () => openDrawer('messages'),
+        openDrawer,
+        unreadTotal,
+        unansweredComments,
+      }}
+    >
       {children}
 
-      {user && panel === 'inbox' && (
-        <Inbox
-          conversations={conversations}
-          onOpen={openConversation}
-          onClose={() => setPanel(null)}
-        />
-      )}
-      {user && panel === 'chat' && active && (
+      <SideDrawer
+        open={drawerOpen}
+        initialTab={drawerTab}
+        onClose={() => setDrawerOpen(false)}
+        conversations={conversations}
+        onOpenChat={openConversation}
+        proposals={proposals}
+        setProposals={setProposals}
+      />
+
+      {user && active && (
         <ChatModal
           key={active.id}
           conversation={active}
-          onBack={() => setPanel('inbox')}
-          onClose={() => setPanel(null)}
+          onBack={() => {
+            setActive(null);
+            openDrawer('messages');
+          }}
+          onClose={() => setActive(null)}
         />
       )}
 
       {toast && (
-        <div className="toast toast--chat" role="alert" onClick={toast.conversationId ? onToastClick : undefined}>
+        <div
+          className="toast toast--chat"
+          role="alert"
+          onClick={toast.conversationId || toast.tab ? onToastClick : undefined}
+        >
           <span>{toast.conversationId ? `Новое сообщение от ${toast.text}` : toast.text}</span>
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              setToast(null);
-            }}
-            aria-label="Закрыть"
-          >
+          <button onClick={(e) => { e.stopPropagation(); setToast(null); }} aria-label="Закрыть">
             ×
           </button>
         </div>

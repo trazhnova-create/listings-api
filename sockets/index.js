@@ -1,21 +1,47 @@
 const { Server } = require('socket.io');
 const jwt = require('jsonwebtoken');
 const db = require('../db');
+const { notifyUserTelegram } = require('../utils/telegramBot');
 
 const convRoom = (id) => `conv:${id}`;
 const userRoom = (id) => `user:${id}`;
 const reply = (ack, data) => typeof ack === 'function' && ack(data);
 const plain = (doc) => JSON.parse(JSON.stringify(doc));
 
-const isMember = (conv, userId) =>
-  String(conv.sellerId) === userId || String(conv.buyerId) === userId;
+let ioInstance = null;
+function getIO() {
+  return ioInstance;
+}
+
+const isMember = (conv, userId) => {
+  if (conv.isGroup) {
+    return (conv.participantIds || []).map(String).includes(String(userId));
+  }
+  return String(conv.sellerId) === String(userId) || String(conv.buyerId) === String(userId);
+};
 
 function toView(conv, userId) {
+  if (conv.isGroup) {
+    const others = (conv.participantEmails || []).join(', ');
+    return {
+      id: conv.id,
+      listingId: String(conv.listingId),
+      listingTitle: `⇄ ${conv.listingTitle}`,
+      isGroup: true,
+      role: 'group',
+      withEmail: others,
+      unread: 0,
+      lastText: conv.lastText,
+      lastAt: conv.lastAt,
+      updatedAt: conv.updatedAt,
+    };
+  }
   const isSeller = String(conv.sellerId) === userId;
   return {
     id: conv.id,
     listingId: String(conv.listingId),
     listingTitle: conv.listingTitle,
+    isGroup: false,
     role: isSeller ? 'seller' : 'buyer',
     withEmail: isSeller ? conv.buyerEmail : conv.sellerEmail,
     unread: isSeller ? conv.unreadSeller : conv.unreadBuyer,
@@ -29,12 +55,13 @@ function initSocket(httpServer) {
   const io = new Server(httpServer, {
     cors: { origin: process.env.CLIENT_URL || 'http://localhost:5173' },
   });
+  ioInstance = io;
 
   io.use((socket, next) => {
     const token = socket.handshake.auth?.token;
     if (!token) return next(new Error('Нужно войти в аккаунт'));
     try {
-      socket.data.user = jwt.verify(token, process.env.JWT_SECRET); // { id, email, role }
+      socket.data.user = jwt.verify(token, process.env.JWT_SECRET);
       next();
     } catch {
       next(new Error('Недействительный или истёкший токен'));
@@ -86,7 +113,6 @@ function initSocket(httpServer) {
         const seller = await db.users.findById(listing.sellerId);
         if (!seller) return reply(ack, { ok: false, error: 'Продавец не найден' });
 
-        // находит диалог по (объявление, покупатель) или создаёт новый
         const conv = await db.conversations.findOrCreate(
           { listingId, buyerId: user.id },
           {
@@ -117,9 +143,11 @@ function initSocket(httpServer) {
         const wasHere = (await getOnline(room)).some((u) => u.id === user.id);
         await socket.join(room);
 
-        const isSellerHere = String(conv.sellerId) === user.id;
-        await db.conversations.resetUnread(conv.id, isSellerHere ? 'seller' : 'buyer');
-        conv[isSellerHere ? 'unreadSeller' : 'unreadBuyer'] = 0;
+        if (!conv.isGroup) {
+          const isSellerHere = String(conv.sellerId) === user.id;
+          await db.conversations.resetUnread(conv.id, isSellerHere ? 'seller' : 'buyer');
+          conv[isSellerHere ? 'unreadSeller' : 'unreadBuyer'] = 0;
+        }
 
         const [history, users] = await Promise.all([
           db.messages.history(conversationId, 50),
@@ -130,7 +158,6 @@ function initSocket(httpServer) {
           socket.to(room).emit('system', { text: `${user.email} присоединился к чату`, at: Date.now() });
         }
         io.to(room).emit('room:users', users);
-
         io.to(userRoom(user.id)).emit('conversation:updated', toView(conv, user.id));
 
         reply(ack, {
@@ -186,23 +213,32 @@ function initSocket(httpServer) {
         const otherId = String(isSeller ? conv.buyerId : conv.sellerId);
         const otherInRoom = (await getOnline(room)).some((u) => u.id === otherId);
 
-        // если собеседника нет в комнате, ему добавляется непрочитанное сообщение
         const updated = await db.conversations.touch(conversationId, {
           text: clean.slice(0, 100),
           at: message.createdAt,
-          unreadFor: otherInRoom ? null : isSeller ? 'buyer' : 'seller',
+          unreadFor: conv.isGroup || otherInRoom ? null : isSeller ? 'buyer' : 'seller',
         });
 
         io.to(room).emit('message:new', plain(message));
-        for (const id of [String(updated.sellerId), String(updated.buyerId)]) {
+
+        const recipients = updated.isGroup
+          ? (updated.participantIds || []).map(String)
+          : [String(updated.sellerId), String(updated.buyerId)];
+
+        for (const id of recipients) {
           io.to(userRoom(id)).emit('conversation:updated', toView(updated, id));
         }
-        if (!otherInRoom) {
+
+        if (!updated.isGroup && !otherInRoom) {
           io.to(userRoom(otherId)).emit('notify', {
             conversationId,
             fromEmail: user.email,
             text: clean.slice(0, 80),
           });
+          notifyUserTelegram(
+            otherId,
+            `✉️ Новое сообщение от ${user.email} по объявлению «${conv.listingTitle}»:\n${clean.slice(0, 120)}`
+          );
         }
 
         reply(ack, { ok: true, id: message.id });
@@ -237,4 +273,4 @@ function initSocket(httpServer) {
   return io;
 }
 
-module.exports = { initSocket };
+module.exports = { initSocket, getIO };

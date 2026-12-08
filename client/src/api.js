@@ -24,10 +24,16 @@ api.interceptors.response.use(
   }
 );
 
-
 const normalize = (item) => ({
   ...item,
+  description: item.description || '',
+  contactInfo: item.contactInfo || '',
+  viewsCount: Number(item.viewsCount) || 0,
+  comments: Array.isArray(item.comments) ? item.comments : [],
   price: Number(item.price),
+  dealType: item.dealType || (Number(item.price) > 0 ? 'sale' : 'exchange'),
+  wantedCategories: Array.isArray(item.wantedCategories) ? item.wantedCategories : [],
+  wantedItems: Array.isArray(item.wantedItems) ? item.wantedItems : [],
   image: item.image || '',
 });
 
@@ -67,10 +73,20 @@ async function withRetry(fn, attempts = 3, delay = 500) {
 export const registerRequest = (email, password) =>
   api.post('/auth/register', { email, password });
 
+export async function verifyEmailRequest(email, code) {
+  const { data } = await api.post('/auth/verify-email', { email, code });
+  return data;
+}
+
+export const resendCodeRequest = (email) =>
+  api.post('/auth/resend-code', { email });
+
 export async function loginRequest(email, password) {
   const { data } = await api.post('/auth/login', { email, password });
   return data;
 }
+
+
 
 export async function fetchListings(params = {}, signal) {
   const { data, headers } = await withRetry(() =>
@@ -105,4 +121,68 @@ export async function uploadImage(file, onProgress) {
     },
   });
   return data.url;
+}
+
+export async function fetchBarterChains(listingId) {
+  const { data } = await api.get(`/listings/${listingId}/barter-chains`);
+  return data;
+}
+
+export async function toggleFavoriteRequest(listingId) {
+  const { data } = await api.post(`/profile/favorites/${listingId}`);
+  return data.favoriteIds;
+}
+
+export async function fetchFavorites() {
+  const { data } = await api.get('/profile/favorites');
+  return data.map(normalize);
+}
+
+export async function createBarterProposal(listingIds) {
+  const { data } = await api.post('/barter/proposals', { listingIds });
+  return data;
+}
+
+export async function fetchBarterProposals() {
+  const { data } = await api.get('/barter/proposals');
+  return data;
+}
+
+export async function respondBarterProposal(proposalId, decision) {
+  const { data } = await api.post(`/barter/proposals/${proposalId}/respond`, { decision });
+  return data;
+}
+
+export async function fetchListingById(id) {
+  const { data } = await api.get(`/listings/${id}`);
+  return normalize(data);
+}
+
+export async function addCommentRequest(listingId, text) {
+  const { data } = await api.post(`/listings/${listingId}/comments`, { text });
+  return data;
+}
+
+export async function likeCommentRequest(listingId, commentId) {
+  const { data } = await api.post(`/listings/${listingId}/comments/${commentId}/like`);
+  return data;
+}
+
+export async function replyCommentRequest(listingId, commentId, text) {
+  const { data } = await api.post(`/listings/${listingId}/comments/${commentId}/reply`, { text });
+  return data;
+}
+
+export async function deleteCommentRequest(listingId, commentId) {
+  await api.delete(`/listings/${listingId}/comments/${commentId}`);
+}
+
+export async function createTelegramLinkRequest() {
+  const { data } = await api.post('/profile/telegram/link');
+  return data;
+}
+
+export async function unlinkTelegramRequest() {
+  const { data } = await api.delete('/profile/telegram/link');
+  return data;
 }

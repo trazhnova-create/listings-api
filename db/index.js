@@ -18,4 +18,5 @@ module.exports = {
   listings: impl.listings,
   conversations: impl.conversations,
   messages: impl.messages,
+  barterProposals: impl.barterProposals,
 };

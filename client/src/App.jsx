@@ -5,6 +5,7 @@ import { ChatProvider, useChat } from './ChatContext';
 import ListingList from './components/ListingList';
 import AuthModal from './components/AuthModal';
 import { fetchListings } from './api';
+import ProfilePage from './components/ProfilePage';
 
 function HeroStats() {
   const [stats, setStats] = useState({ total: 0, categories: 0 });
@@ -18,12 +19,12 @@ function HeroStats() {
         const categories = new Set(items.map((i) => i.category)).size;
         if (alive) setStats({ total, categories });
       } catch {
-        /* сервер ещё не поднялся — просто покажем нули */
+        
       }
     }
 
     load();
-    // пересчитываем, когда ListingList что-то добавил/удалил/изменил
+    
     window.addEventListener('listings:changed', load);
     return () => {
       alive = false;
@@ -51,7 +52,9 @@ function HeroStats() {
 
 function Shell() {
   const { user, logout, openAuth } = useAuth();
-  const { openInbox, unreadTotal } = useChat();
+  const { openDrawer, unreadTotal, unansweredComments } = useChat();
+  const [page, setPage] = useState('home');
+  
 
   return (
     <>
@@ -61,26 +64,45 @@ function Shell() {
       {/* ШАПКА */}
       <header className="topbar">
         <div className="topbar__inner">
-          <span className="topbar__logo">Барахолка</span>
-          <span className="topbar__tagline">вещи с историей — по-соседски</span>
+          <span
+         className="topbar__logo"
+         style={{ cursor: 'pointer' }}
+         onClick={() => setPage('home')}
+       >
+         Барахолка
+       </span>
+       <span className="topbar__tagline">вещи с историей — по-соседски</span>
 
-          <div className="topbar__user">
-            {user ? (
-              <>
-                <span className="topbar__email">
-                  {user.email}
-                  {user.role === 'admin' && <b className="role-badge">админ</b>}
-                </span>
-                <button onClick={openInbox}>
-                  Сообщения
-                  {unreadTotal > 0 && <b className="badge">{unreadTotal}</b>}
-                </button>
-                <button onClick={logout}>Выйти</button>
-              </>
-            ) : (
-              <button onClick={openAuth}>Войти</button>
-            )}
-          </div>
+       <div className="topbar__user">
+         {user ? (
+           <>
+             <button
+  type="button"
+  className="topbar__profile-btn"
+  onClick={() => setPage(page === 'profile' ? 'home' : 'profile')}
+  title="Мой профиль и мои объявления"
+>
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+    <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+    <circle cx="12" cy="7" r="4" />
+  </svg>
+  <span>{user.email}</span>
+  {unansweredComments > 0 && (
+    <b className="badge" title="Новые вопросы к вашим объявлениям">
+      {unansweredComments}
+    </b>
+  )}
+  {user.role === 'admin' && <b className="role-badge">админ</b>}
+</button>
+             <button onClick={() => openDrawer('favorites')}>
+               ☰ Меню {unreadTotal > 0 && <b className="badge">{unreadTotal}</b>}
+             </button>
+             <button onClick={() => { setPage('home'); logout(); }}>Выйти</button>
+           </>
+         ) : (
+           <button onClick={openAuth}>Войти</button>
+         )}
+       </div>
         </div>
         <div className="ornament-border" />
       </header>
@@ -144,8 +166,12 @@ function Shell() {
       </div>
 
       <main className="app">
-        <ListingList />
-      </main>
+     {page === 'profile' && user ? (
+       <ProfilePage onBack={() => setPage('home')} />
+     ) : (
+       <ListingList />
+     )}
+   </main>
 
       <div className="ornament-border" />
       <footer className="footer">

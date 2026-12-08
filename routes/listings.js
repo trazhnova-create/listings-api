@@ -35,6 +35,7 @@ const upload = multer({
   fileFilter: (req, file, cb) => cb(null, /^image\/(jpeg|png|webp|gif)$/.test(file.mimetype)),
 });
 
+router.get('/:id/barter-chains', listingsController.getBarterChains);
 
 router.get('/', listingsController.getAllListings);
 
@@ -69,6 +70,7 @@ router.delete('/:id', authenticate, listingsController.deleteListing);
 
 router.post('/:id/comments', authenticate, listingsController.addComment);
 router.post('/:id/comments/:commentId/like', authenticate, listingsController.likeComment);
+router.post('/:id/comments/:commentId/reply', authenticate, listingsController.replyComment);
 router.delete('/:id/comments/:commentId', authenticate, listingsController.deleteComment);
 
 module.exports = router;

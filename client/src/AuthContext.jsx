@@ -1,8 +1,7 @@
 import { createContext, useContext, useEffect, useState } from 'react';
-import { loginRequest, registerRequest } from './api';
+import { loginRequest, registerRequest, verifyEmailRequest } from './api';
 
 const AuthContext = createContext(null);
-
 
 function loadStoredUser() {
   try {
@@ -16,11 +15,9 @@ function loadStoredUser() {
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(loadStoredUser);
-  
   const [showAuth, setShowAuth] = useState(() => !loadStoredUser());
   const [sessionExpired, setSessionExpired] = useState(false);
 
-  
   useEffect(() => {
     function handleExpired() {
       setUser(null);
@@ -31,9 +28,7 @@ export function AuthProvider({ children }) {
     return () => window.removeEventListener('auth:expired', handleExpired);
   }, []);
 
-  async function login(email, password) {
-    localStorage.removeItem('token'); 
-    const data = await loginRequest(email, password);
+  function saveSession(data) {
     localStorage.setItem('token', data.token);
     localStorage.setItem('user', JSON.stringify(data.user));
     setUser(data.user);
@@ -41,9 +36,29 @@ export function AuthProvider({ children }) {
     setShowAuth(false);
   }
 
+  async function login(email, password) {
+    localStorage.removeItem('token');
+    const data = await loginRequest(email, password);
+    saveSession(data);
+  }
+
   async function register(email, password) {
-    await registerRequest(email, password);
-    await login(email, password); 
+    const { data } = await registerRequest(email, password);
+    return data;
+  }
+
+  async function verifyEmail(email, code) {
+    const data = await verifyEmailRequest(email, code);
+    saveSession(data);
+  }
+
+  function updateFavorites(favoriteIds) {
+    setUser((prev) => {
+      if (!prev) return prev;
+      const updated = { ...prev, favoriteIds };
+      localStorage.setItem('user', JSON.stringify(updated));
+      return updated;
+    });
   }
 
   function logout() {
@@ -56,6 +71,8 @@ export function AuthProvider({ children }) {
     user,
     login,
     register,
+    verifyEmail,
+    updateFavorites,
     logout,
     showAuth,
     sessionExpired,

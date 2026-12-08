@@ -1,23 +1,18 @@
-// Реализация слоя данных на MongoDB + Mongoose.
-
 const dns = require('node:dns');
 const mongoose = require('mongoose');
-const { Listing, User, Conversation, Message } = require('./models');
+const { Listing, User, Conversation, Message, BarterProposal } = require('./models');
 
 const OBJECT_ID_RE = /^[0-9a-f]{24}$/i;
 const isValidId = (id) => typeof id === 'string' && OBJECT_ID_RE.test(id);
 
-// Экранируем спецсимволы, чтобы поиск воспринимал ввод как обычный текст
 const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const str = (v) => (v === null || v === undefined ? v : String(v));
 
-// ---------- Подключение ----------
 
 async function connect() {
   const uri = process.env.MONGO_URI;
   if (!uri) throw new Error('MONGO_URI не задан в .env');
 
-  // обход проблем с SRV/TXT-запросами у некоторых провайдеров (нужно только для Atlas, mongodb+srv://)
   if (uri.startsWith('mongodb+srv')) dns.setServers(['1.1.1.1', '8.8.8.8']);
 
   await mongoose.connect(uri, { serverSelectionTimeoutMS: 15000 });
@@ -28,7 +23,6 @@ async function isHealthy() {
   return mongoose.connection.readyState === 1;
 }
 
-// ---------- Ошибки Mongoose -> единый вид ----------
 
 function normalizeError(err) {
   if (err.name === 'ValidationError') {
@@ -43,7 +37,6 @@ function normalizeError(err) {
   return null;
 }
 
-// ---------- Преобразование документов в простые объекты ----------
 
 function plainUser(doc) {
   if (!doc) return null;
@@ -52,7 +45,13 @@ function plainUser(doc) {
     email: doc.email,
     passwordHash: doc.passwordHash,
     role: doc.role,
+    isVerified: Boolean(doc.isVerified),
+    verificationCode: doc.verificationCode || null,
+    verificationExpires: doc.verificationExpires || null,
+    favoriteIds: doc.favoriteIds || [],
     createdAt: doc.createdAt,
+    telegramChatId: doc.telegramChatId || null,
+     telegramLinkCode: doc.telegramLinkCode || null,
   };
 }
 
@@ -64,6 +63,7 @@ function plainComment(c) {
     text: c.text,
     likes: c.likes,
     createdAt: c.createdAt,
+    reply: c.reply || null,
   };
 }
 
@@ -74,6 +74,8 @@ function plainListing(doc) {
     ...rest,
     id: str(_id),
     sellerId: str(rest.sellerId),
+    wantedCategories: rest.wantedCategories || [],
+    wantedItems: rest.wantedItems || [],
     comments: (rest.comments || []).map(plainComment),
   };
 }
@@ -88,6 +90,9 @@ function plainConversation(c) {
     sellerEmail: c.sellerEmail,
     buyerId: str(c.buyerId),
     buyerEmail: c.buyerEmail,
+    isGroup: Boolean(c.isGroup),
+    participantIds: c.participantIds || [],
+    participantEmails: c.participantEmails || [],
     lastText: c.lastText,
     lastAt: c.lastAt,
     unreadSeller: c.unreadSeller,
@@ -109,7 +114,20 @@ function plainMessage(m) {
   };
 }
 
-// ---------- Пользователи ----------
+function plainProposal(doc) {
+  if (!doc) return null;
+  return {
+    id: str(doc._id),
+    initiatorId: str(doc.initiatorId),
+    status: doc.status,
+    steps: doc.steps || [],
+    participantIds: doc.participantIds || [],
+    conversationId: doc.conversationId ? str(doc.conversationId) : null,
+    createdAt: doc.createdAt,
+    updatedAt: doc.updatedAt,
+  };
+}
+
 
 const users = {
   async findByEmail(email) {
@@ -119,8 +137,42 @@ const users = {
     if (!isValidId(String(id))) return null;
     return plainUser(await User.findById(id));
   },
-  async create({ email, passwordHash, role }) {
-    return plainUser(await User.create({ email, passwordHash, ...(role ? { role } : {}) }));
+  async create({ email, passwordHash, role, isVerified = false, verificationCode = null, verificationExpires = null }) {
+    return plainUser(
+      await User.create({
+        email,
+        passwordHash,
+        ...(role ? { role } : {}),
+        isVerified,
+        verificationCode,
+        verificationExpires,
+      })
+    );
+  },
+  async setVerificationCode(email, code, expires) {
+    await User.updateOne(
+      { email },
+      { $set: { verificationCode: code, verificationExpires: expires } }
+    );
+  },
+  async markVerified(email) {
+    const doc = await User.findOneAndUpdate(
+      { email },
+      { $set: { isVerified: true, verificationCode: null, verificationExpires: null } },
+      { new: true }
+    );
+    return plainUser(doc);
+  },
+  async toggleFavorite(userId, listingId) {
+    const doc = await User.findById(userId);
+    if (!doc) return [];
+    const lid = str(listingId);
+    const exists = (doc.favoriteIds || []).includes(lid);
+    doc.favoriteIds = exists
+      ? doc.favoriteIds.filter((id) => id !== lid)
+      : [...(doc.favoriteIds || []), lid];
+    await doc.save();
+    return doc.favoriteIds;
   },
   async list() {
     return (await User.find().sort({ createdAt: 1 })).map(plainUser);
@@ -128,9 +180,22 @@ const users = {
   async removeAll() {
     await User.deleteMany({});
   },
+  async setTelegramLinkCode(userId, code) {
+  await User.updateOne({ _id: userId }, { $set: { telegramLinkCode: code } });
+},
+async linkTelegramByCode(code, chatId) {
+  const doc = await User.findOneAndUpdate(
+    { telegramLinkCode: code },
+    { $set: { telegramChatId: String(chatId), telegramLinkCode: null } },
+    { new: true }
+  );
+  return plainUser(doc);
+},
+async unlinkTelegram(userId) {
+  await User.updateOne({ _id: userId }, { $set: { telegramChatId: null, telegramLinkCode: null } });
+},
 };
 
-// ---------- Объявления ----------
 
 const SORTS = {
   new: { createdAt: -1, _id: -1 },
@@ -140,14 +205,14 @@ const SORTS = {
 };
 
 const listings = {
-  // filters: category, status, dealType, search, tag, city, minPrice, maxPrice, sort, limit, offset
   async findMany(f) {
     const filter = {};
     if (f.category) filter.category = f.category;
     if (f.status) filter.status = f.status;
     if (f.dealType) filter.dealType = f.dealType;
-    if (f.tag) filter.tags = f.tag; // массив содержит значение
-    if (f.city) filter['location.city'] = f.city; // поиск по вложенному полю
+    if (f.tag) filter.tags = f.tag;
+    if (f.sellerId) filter.sellerId = f.sellerId;
+    if (f.city) filter['location.city'] = f.city;
     if (f.search) filter.title = { $regex: escapeRegex(f.search), $options: 'i' };
     if (f.minPrice !== undefined) filter.price = { ...filter.price, $gte: f.minPrice };
     if (f.maxPrice !== undefined) filter.price = { ...filter.price, $lte: f.maxPrice };
@@ -159,12 +224,20 @@ const listings = {
     return { rows: rows.map(plainListing), total };
   },
 
+  async findByIds(ids) {
+    const valid = ids.filter((id) => isValidId(String(id)));
+    if (valid.length === 0) return [];
+    const rows = await Listing.find({ _id: { $in: valid } });
+    return rows.map(plainListing);
+  },
+
   async findById(id) {
+    if (!isValidId(String(id))) return null;
     return plainListing(await Listing.findById(id));
   },
 
-  // $inc атомарно увеличивает счётчик просмотров и сразу возвращает документ
   async viewById(id) {
+    if (!isValidId(String(id))) return null;
     return plainListing(await Listing.findByIdAndUpdate(id, { $inc: { viewsCount: 1 } }, { new: true }));
   },
 
@@ -172,7 +245,16 @@ const listings = {
     return plainListing(await Listing.create(data));
   },
 
-  // save() запускает валидацию схемы и хук pre('validate') (пересчёт dealType)
+async replyComment(id, commentId, { author, text }) {
+    const doc = await Listing.findOneAndUpdate(
+      { _id: id, 'comments._id': commentId },
+      { $set: { 'comments.$.reply': { author, text, createdAt: new Date() } } },
+      { new: true }
+    );
+    if (!doc) return null;
+    return plainComment(doc.comments.id(commentId));
+  },
+
   async update(id, data) {
     const doc = await Listing.findById(id);
     if (!doc) return null;
@@ -193,9 +275,6 @@ const listings = {
     await Listing.deleteMany({});
   },
 
-  // --- Комментарии (массив вложенных документов) ---
-
-  // $push: добавить элемент в массив. Возвращает созданный комментарий или null, если объявления нет
   async addComment(id, { userId, author, text }) {
     const doc = await Listing.findByIdAndUpdate(
       id,
@@ -206,7 +285,6 @@ const listings = {
     return plainComment(doc.comments[doc.comments.length - 1]);
   },
 
-  // позиционный оператор $: изменить найденный элемент массива
   async likeComment(id, commentId) {
     const doc = await Listing.findOneAndUpdate(
       { _id: id, 'comments._id': commentId },
@@ -217,18 +295,20 @@ const listings = {
     return plainComment(doc.comments.id(commentId));
   },
 
-  // $pull: удалить элемент массива
   async removeComment(id, commentId) {
     await Listing.updateOne({ _id: id }, { $pull: { comments: { _id: commentId } } });
   },
 };
 
-// ---------- Диалоги ----------
 
 const conversations = {
   async listForUser(userId) {
     const rows = await Conversation.find({
-      $or: [{ sellerId: userId, lastAt: { $ne: null } }, { buyerId: userId }],
+      $or: [
+        { sellerId: userId, isGroup: { $ne: true }, lastAt: { $ne: null } },
+        { buyerId: userId, isGroup: { $ne: true } },
+        { isGroup: true, participantIds: str(userId) },
+      ],
     })
       .sort({ updatedAt: -1 })
       .limit(100);
@@ -236,6 +316,7 @@ const conversations = {
   },
 
   async findById(id) {
+    if (!isValidId(String(id))) return null;
     return plainConversation(await Conversation.findById(id));
   },
 
@@ -243,25 +324,45 @@ const conversations = {
     await Conversation.deleteMany({});
   },
 
-  // Находит диалог по (объявление, покупатель) или создаёт. Гонка двух вкладок решена уникальным индексом.
   async findOrCreate({ listingId, buyerId }, data) {
-    const existing = await Conversation.findOne({ listingId, buyerId });
+    const existing = await Conversation.findOne({ listingId, buyerId, isGroup: { $ne: true } });
     if (existing) return plainConversation(existing);
-    try {
-      return plainConversation(await Conversation.create({ ...data, listingId, buyerId }));
-    } catch (err) {
-      if (err.code !== 11000) throw err;
-      return plainConversation(await Conversation.findOne({ listingId, buyerId }));
-    }
+    return plainConversation(
+      await Conversation.create({
+        ...data,
+        listingId,
+        buyerId,
+        isGroup: false,
+        participantIds: [str(data.sellerId), str(buyerId)],
+        participantEmails: [data.sellerEmail, data.buyerEmail],
+      })
+    );
   },
 
-  // role: 'seller' | 'buyer'. updatedAt не меняем, чтобы диалог не «прыгал» вверх списка
+  async createGroup({ listingId, listingTitle, participants }) {
+    const first = participants[0];
+    const second = participants[1] || first;
+    const doc = await Conversation.create({
+      listingId,
+      listingTitle,
+      sellerId: first.userId,
+      sellerEmail: first.email,
+      buyerId: second.userId,
+      buyerEmail: second.email,
+      isGroup: true,
+      participantIds: participants.map((p) => str(p.userId)),
+      participantEmails: participants.map((p) => p.email),
+      lastText: 'Все участники подтвердили обмен!',
+      lastAt: new Date(),
+    });
+    return plainConversation(doc);
+  },
+
   async resetUnread(id, role) {
     const field = role === 'seller' ? 'unreadSeller' : 'unreadBuyer';
     await Conversation.updateOne({ _id: id }, { [field]: 0 }, { timestamps: false });
   },
 
-  // Новое сообщение: обновляем превью; unreadFor ('seller' | 'buyer' | null) — кому +1 непрочитанное
   async touch(id, { text, at, unreadFor }) {
     const update = { $set: { lastText: text, lastAt: at } };
     if (unreadFor) update.$inc = { [unreadFor === 'seller' ? 'unreadSeller' : 'unreadBuyer']: 1 };
@@ -269,7 +370,6 @@ const conversations = {
   },
 };
 
-// ---------- Сообщения ----------
 
 const messages = {
   async removeAll() {
@@ -280,11 +380,52 @@ const messages = {
     return plainMessage(await Message.create({ conversationId, userId, author, text }));
   },
 
-  // последние N сообщений, от старых к новым
   async history(conversationId, limit = 50) {
     const rows = await Message.find({ conversationId }).sort({ createdAt: -1 }).limit(limit);
     return rows.reverse().map(plainMessage);
   },
 };
 
-module.exports = { connect, isHealthy, isValidId, normalizeError, users, listings, conversations, messages };
+
+const barterProposals = {
+  async create({ initiatorId, steps, participantIds }) {
+    const doc = await BarterProposal.create({
+      initiatorId: str(initiatorId),
+      status: 'pending',
+      steps,
+      participantIds: participantIds.map(str),
+    });
+    return plainProposal(doc);
+  },
+
+  async findById(id) {
+    if (!isValidId(String(id))) return null;
+    return plainProposal(await BarterProposal.findById(id));
+  },
+
+  async listForUser(userId) {
+    const rows = await BarterProposal.find({ participantIds: str(userId) }).sort({ createdAt: -1 });
+    return rows.map(plainProposal);
+  },
+
+  async update(id, data) {
+    const doc = await BarterProposal.findByIdAndUpdate(id, { $set: data }, { new: true });
+    return plainProposal(doc);
+  },
+
+  async removeAll() {
+    await BarterProposal.deleteMany({});
+  },
+};
+
+module.exports = {
+  connect,
+  isHealthy,
+  isValidId,
+  normalizeError,
+  users,
+  listings,
+  conversations,
+  messages,
+  barterProposals,
+};

@@ -16,10 +16,18 @@ async function seed() {
     email: 'admin@listings.local',
     passwordHash: await bcrypt.hash('Admin12345!', 10),
     role: 'admin',
+    isVerified: true,
   });
   const seller = await db.users.create({
     email: 'seller@test.com',
     passwordHash: await bcrypt.hash('MyPass123', 10),
+    isVerified: true,
+  });
+
+const ivan = await db.users.create({
+    email: 'ivan@test.com',
+    passwordHash: await bcrypt.hash('MyPass123', 10),
+    isVerified: true,
   });
 
   const [iphone] = await db.listings.createMany([
@@ -59,6 +67,40 @@ async function seed() {
       sellerId: admin.id,
       tags: ['приставка', 'игры'],
       location: { city: 'Брест', district: '' },
+    },
+    {
+      title: 'Горный велосипед Stels Navigator',
+      description: 'Отличное состояние, обменяю на ноутбук или планшет.',
+      category: 'Спорт и отдых',
+      price: 450,
+      dealType: 'both',
+      wantedCategories: ['Электроника'],
+      wantedItems: ['ноутбук', 'планшет'],
+      sellerId: admin.id,
+      tags: ['велосипед', 'бартер'],
+      location: { city: 'Минск', district: 'Советский' },
+    },
+    {
+      title: 'Ноутбук Lenovo IdeaPad 3',
+      description: 'Для учёбы и работы. Хочу электрогитару или синтезатор.',
+      category: 'Электроника',
+      price: 420,
+      dealType: 'exchange',
+      wantedCategories: ['Другое'],
+      sellerId: seller.id,
+      tags: ['ноутбук', 'lenovo'],
+      location: { city: 'Минск', district: 'Центральный' },
+    },
+    {
+      title: 'Электрогитара Yamaha Pacifica + комбоусилитель',
+      description: 'Ищу хороший велосипед на лето.',
+      category: 'Другое',
+      price: 430,
+      dealType: 'both',
+      wantedCategories: ['Спорт и отдых'],
+      sellerId: ivan.id,
+      tags: ['гитара', 'музыка'],
+      location: { city: 'Минск', district: 'Первомайский' },
     },
   ]);
 

@@ -10,6 +10,11 @@ const commentSchema = new mongoose.Schema({
     maxlength: [500, 'Комментарий не длиннее 500 символов'],
   },
   likes: { type: Number, default: 0, min: 0 },
+  reply: {
+    author: String,
+    text: String,
+    createdAt: Date,
+  },
   createdAt: { type: Date, default: Date.now },
 });
 
@@ -17,9 +22,12 @@ const listingSchema = new mongoose.Schema(
   {
     title: { type: String, required: [true, 'Поле title обязательно'], trim: true },
     description: { type: String, default: '' },
+    contactInfo: { type: String, default: '' },
     category: { type: String, required: [true, 'Поле category обязательно'], trim: true },
     price: { type: Number, default: 0, min: [0, 'Цена не может быть отрицательной'] },
-    dealType: { type: String, enum: ['sale', 'exchange'] },
+    dealType: { type: String, enum: ['sale', 'exchange', 'both'], default: 'sale' },
+    wantedCategories: { type: [String], default: [] },
+    wantedItems: { type: [String], default: [] },
     condition: { type: String, enum: ['new', 'used', 'for_parts'], default: 'used' },
     status: { type: String, enum: ['available', 'reserved', 'sold'], default: 'available' },
     image: { type: String, default: '' },
@@ -43,7 +51,9 @@ const listingSchema = new mongoose.Schema(
 
 
 listingSchema.pre('validate', function () {
-  this.dealType = this.price > 0 ? 'sale' : 'exchange';
+  if (!this.dealType) {
+    this.dealType = this.price > 0 ? 'sale' : 'exchange';
+  }
 });
 
 

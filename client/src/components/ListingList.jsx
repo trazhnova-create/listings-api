@@ -1,13 +1,16 @@
 import { useState, useEffect, useRef } from 'react';
 import ListingForm from './ListingForm';
 import ListingFilters from './ListingFilters';
+import BarterModal from './BarterModal';
 import { useAuth } from '../AuthContext';
 import { useChat } from '../ChatContext';
+import ListingDetailsModal from './ListingDetailsModal';
 import {
   fetchListings,
   addListing,
   updateListing,
   deleteListing,
+  toggleFavoriteRequest,
   isCancel,
   getErrorMessage,
 } from '../api';
@@ -23,7 +26,7 @@ export const CATEGORIES = [
   'Другое',
 ];
 
-const PAGE_SIZE = 5; 
+const PAGE_SIZE = 5;
 const DEFAULT_PARAMS = { search: '', category: 'all', sort: 'new', minPrice: '', maxPrice: '' };
 
 function buildQuery(p) {
@@ -36,25 +39,26 @@ function buildQuery(p) {
 }
 
 function ListingList() {
-  const { user, openAuth } = useAuth();
+  const { user, openAuth, updateFavorites } = useAuth();
   const { startChat } = useChat();
 
   const [listings, setListings] = useState([]);
-  const [total, setTotal] = useState(0); 
+  const [total, setTotal] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [error, setError] = useState(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [notice, setNotice] = useState(null);
-
+  const [selectedListing, setSelectedListing] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [sortBy, setSortBy] = useState('new');
   const [minPrice, setMinPrice] = useState('');
   const [maxPrice, setMaxPrice] = useState('');
-  
+
   const [params, setParams] = useState(DEFAULT_PARAMS);
   const [editingItem, setEditingItem] = useState(null);
+  const [barterItem, setBarterItem] = useState(null);
 
   const paramsKey = JSON.stringify(params);
   const paramsKeyRef = useRef(paramsKey);
@@ -88,7 +92,7 @@ function ListingList() {
         setTotal(total);
       })
       .catch((err) => {
-        if (isCancel(err)) return; 
+        if (isCancel(err)) return;
         setError(getErrorMessage(err));
       })
       .finally(() => {
@@ -106,8 +110,8 @@ function ListingList() {
     try {
       const query = { ...buildQuery(params), limit: PAGE_SIZE, offset };
       const { items, total } = await fetchListings(query);
-      if (keyAtStart !== paramsKeyRef.current) return; 
-      
+      if (keyAtStart !== paramsKeyRef.current) return;
+
       setListings((prev) => [...prev, ...items.filter((it) => !prev.some((p) => p.id === it.id))]);
       setTotal(total);
     } catch (err) {
@@ -135,9 +139,18 @@ function ListingList() {
     setNotice({ id: Date.now(), text });
   }
 
-  
   function emitStats() {
     window.dispatchEvent(new Event('listings:changed'));
+  }
+
+  async function handleToggleFavorite(listingId) {
+    if (!user) return openAuth();
+    try {
+      const ids = await toggleFavoriteRequest(listingId);
+      updateFavorites(ids);
+    } catch (err) {
+      notify(getErrorMessage(err));
+    }
   }
 
   async function createNew(payload) {
@@ -148,12 +161,12 @@ function ListingList() {
     try {
       const saved = await addListing(payload);
       setListings((prev) => prev.map((item) => (item.id === tempId ? saved : item)));
-      emitStats(); 
+      emitStats();
     } catch (err) {
       setListings((prev) => prev.filter((item) => item.id !== tempId));
       setTotal((t) => t - 1);
       notify(`Не удалось добавить объявление: ${getErrorMessage(err)}`);
-      emitStats(); 
+      emitStats();
     }
   }
 
@@ -166,7 +179,7 @@ function ListingList() {
     try {
       const saved = await updateListing(id, payload);
       setListings((prev) => prev.map((item) => (item.id === id ? saved : item)));
-      emitStats(); 
+      emitStats();
     } catch (err) {
       setListings((prev) => prev.map((item) => (item.id === id ? previous : item)));
       notify(`Не удалось сохранить изменения: ${getErrorMessage(err)}`);
@@ -178,13 +191,17 @@ function ListingList() {
       openAuth();
       return Promise.resolve();
     }
-
-    const payload = {
-      title: data.title,
-      category: data.category,
-      price: data.price,
-      image: data.image,
-    };
+const payload = {
+   title: data.title,
+   category: data.category,
+   price: data.price,
+   description: data.description,
+   contactInfo: data.contactInfo,
+   dealType: data.dealType,
+   wantedCategories: data.wantedCategories,
+   wantedItems: data.wantedItems,
+   image: data.image,
+ };
 
     if (data.id) {
       setEditingItem(null);
@@ -201,13 +218,13 @@ function ListingList() {
 
     try {
       await deleteListing(id);
-      emitStats(); 
+      emitStats();
     } catch (err) {
-      if (err.response?.status === 404) return; 
+      if (err.response?.status === 404) return;
       setListings((prev) => [removed, ...prev]);
       setTotal((t) => t + 1);
       notify(`Не удалось удалить объявление: ${getErrorMessage(err)}`);
-      emitStats(); 
+      emitStats();
     }
   }
 
@@ -245,58 +262,94 @@ function ListingList() {
     return (
       <>
         <ul className="listing-list">
-          {listings.map((item) => (
-            <li
-              key={item.id}
-              className={`listing-card${item.pending ? ' listing-card--pending' : ''}`}
-            >
-              <div className="listing-card__photo">
-                {item.image ? (
-                  <img src={item.image} alt={item.title} />
-                ) : (
-                  <span className="listing-card__photo-placeholder">
-                    {item.title.charAt(0).toUpperCase()}
-                  </span>
-                )}
-              </div>
+          {listings.map((item) => {
+            const isFav = Boolean(user?.favoriteIds?.includes(item.id));
+            return (
+              <li
+           key={item.id}
+           className={`listing-card listing-card--clickable${item.pending ? ' listing-card--pending' : ''}`}
+           onClick={() => !item.pending && setSelectedListing(item)}
+         >
+           <div className="listing-card__photo">
+             {item.image ? (
+               <img src={item.image} alt={item.title} />
+             ) : (
+               <span className="listing-card__photo-placeholder">
+                 {item.title.charAt(0).toUpperCase()}
+               </span>
+             )}
 
-              <div className="listing-card__body">
-                <span className="listing-card__title">{item.title}</span>
-                <div className="listing-card__meta">
-                  <span className="listing-card__price">
-                    {item.price.toLocaleString('ru-RU')} Br
-                  </span>
-                  <span className="listing-card__category">{item.category}</span>
+             {user && !item.pending && (
+               <button
+                 type="button"
+                 className={`fav-btn${isFav ? ' fav-btn--active' : ''}`}
+                 onClick={(e) => {
+                   e.stopPropagation();
+                   handleToggleFavorite(item.id);
+                 }}
+                 title={isFav ? 'Убрать из избранного' : 'В избранное'}
+               >
+                 <svg width="18" height="18" viewBox="0 0 24 24" fill={isFav ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2.2">
+                   <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
+                 </svg>
+               </button>
+             )}
+           </div>
+
+           <div className="listing-card__body">
+             <span className="listing-card__title">{item.title}</span>
+             <div className="listing-card__meta">
+               <span className="listing-card__price">
+                 {item.dealType === 'exchange'
+                   ? (item.price > 0 ? `Обмен (≈ ${item.price.toLocaleString('ru-RU')} Br)` : 'Обмен')
+                   : `${item.price.toLocaleString('ru-RU')} Br`}
+               </span>
+               <span className="listing-card__category">{item.category}</span>
+             </div>
+             {item.description && (
+               <p className="listing-card__snippet">{item.description}</p>
+             )}
+             {(item.dealType === 'exchange' || item.dealType === 'both') &&
+               (item.wantedItems?.length > 0 || item.wantedCategories?.length > 0) && (
+                 <div className="listing-card__barter-info">
+                   ⇄ Обмен на: {(item.wantedItems?.length ? item.wantedItems : item.wantedCategories).join(', ')}
+                 </div>
+               )}
+           </div>
+
+                <div className="listing-card__actions" onClick={(e) => e.stopPropagation()}>
+                  {!item.pending && (item.dealType === 'exchange' || item.dealType === 'both') && (
+                    <button className="btn-barter" onClick={() => setBarterItem(item)}>
+                      ⇄ Цепочка обмена
+                    </button>
+                  )}
+                  {user && !item.pending && item.sellerId && item.sellerId !== user.id && (
+                    <button className="btn-chat" onClick={() => startChat(item)}>
+                      Написать продавцу
+                    </button>
+                  )}
+                  {canManage(item) && (
+                    <>
+                      <button
+                        className="btn-edit"
+                        disabled={item.pending}
+                        onClick={() => startEdit(item)}
+                      >
+                        Изменить
+                      </button>
+                      <button
+                        className="btn-delete"
+                        disabled={item.pending}
+                        onClick={() => removeListing(item.id)}
+                      >
+                        Удалить
+                      </button>
+                    </>
+                  )}
                 </div>
-              </div>
-
-              <div className="listing-card__actions">
-                {user && !item.pending && item.sellerId && item.sellerId !== user.id && (
-                  <button className="btn-chat" onClick={() => startChat(item)}>
-                    Написать продавцу
-                  </button>
-                )}
-                {canManage(item) && (
-                  <>
-                    <button
-                      className="btn-edit"
-                      disabled={item.pending}
-                      onClick={() => startEdit(item)}
-                    >
-                      Изменить
-                    </button>
-                    <button
-                      className="btn-delete"
-                      disabled={item.pending}
-                      onClick={() => removeListing(item.id)}
-                    >
-                      Удалить
-                    </button>
-                  </>
-                )}
-              </div>
-            </li>
-          ))}
+              </li>
+            );
+          })}
         </ul>
 
         {listings.length < total && (
@@ -346,6 +399,18 @@ function ListingList() {
       </p>
 
       {renderContent()}
+
+      {barterItem && (
+        <BarterModal listing={barterItem} onClose={() => setBarterItem(null)} />
+      )}
+
+{selectedListing && (
+     <ListingDetailsModal
+       listing={selectedListing}
+       onClose={() => setSelectedListing(null)}
+       onOpenBarter={(item) => setBarterItem(item)}
+     />
+   )}
 
       {notice && (
         <div className="toast" role="alert">

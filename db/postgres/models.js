@@ -26,6 +26,12 @@ function defineModels(sequelize) {
         defaultValue: 'user',
         validate: { isIn: { args: [['user', 'admin']], msg: 'Недопустимая роль' } },
       },
+      telegramChatId: { type: DataTypes.STRING, allowNull: true },
+   telegramLinkCode: { type: DataTypes.STRING(32), allowNull: true },
+      isVerified: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+      verificationCode: { type: DataTypes.STRING(6), allowNull: true },
+      verificationExpires: { type: DataTypes.DATE, allowNull: true },
+      favoriteIds: { type: DataTypes.ARRAY(DataTypes.STRING), defaultValue: [] },
     },
     { tableName: 'Users' }
   );
@@ -44,6 +50,7 @@ function defineModels(sequelize) {
         allowNull: false,
         validate: { notEmpty: { msg: 'Поле category обязательно' } },
       },
+      contactInfo: { type: DataTypes.STRING, defaultValue: '' },
       price: {
         type: DataTypes.DECIMAL(10, 2),
         defaultValue: 0,
@@ -51,8 +58,11 @@ function defineModels(sequelize) {
       },
       dealType: {
         type: DataTypes.STRING,
-        validate: { isIn: { args: [['sale', 'exchange']], msg: 'Недопустимый тип сделки' } },
+        defaultValue: 'sale',
+        validate: { isIn: { args: [['sale', 'exchange', 'both']], msg: 'Недопустимый тип сделки' } },
       },
+      wantedCategories: { type: DataTypes.ARRAY(DataTypes.STRING), defaultValue: [] },
+      wantedItems: { type: DataTypes.ARRAY(DataTypes.STRING), defaultValue: [] },
       condition: {
         type: DataTypes.STRING,
         defaultValue: 'used',
@@ -66,7 +76,6 @@ function defineModels(sequelize) {
       image: { type: DataTypes.TEXT, defaultValue: '' },
       viewsCount: { type: DataTypes.INTEGER, defaultValue: 0 },
       sellerId: DataTypes.INTEGER,
-      
       tags: { type: DataTypes.ARRAY(DataTypes.STRING), defaultValue: [] },
       city: { type: DataTypes.STRING, defaultValue: '' },
       district: { type: DataTypes.STRING, defaultValue: '' },
@@ -75,9 +84,10 @@ function defineModels(sequelize) {
     {
       tableName: 'Listings',
       hooks: {
-       
         beforeValidate: (listing) => {
-          listing.dealType = Number(listing.price) > 0 ? 'sale' : 'exchange';
+          if (!listing.dealType) {
+            listing.dealType = Number(listing.price) > 0 ? 'sale' : 'exchange';
+          }
         },
       },
       indexes: [{ fields: ['category', 'price'] }],
@@ -93,6 +103,9 @@ function defineModels(sequelize) {
       sellerEmail: { type: DataTypes.STRING, allowNull: false },
       buyerId: { type: DataTypes.INTEGER, allowNull: false },
       buyerEmail: { type: DataTypes.STRING, allowNull: false },
+      isGroup: { type: DataTypes.BOOLEAN, defaultValue: false },
+      participantIds: { type: DataTypes.ARRAY(DataTypes.STRING), defaultValue: [] },
+      participantEmails: { type: DataTypes.ARRAY(DataTypes.STRING), defaultValue: [] },
       lastText: { type: DataTypes.STRING, defaultValue: '' },
       lastAt: DataTypes.DATE,
       unreadSeller: { type: DataTypes.INTEGER, defaultValue: 0 },
@@ -101,7 +114,6 @@ function defineModels(sequelize) {
     {
       tableName: 'Conversations',
       indexes: [
-        { unique: true, fields: ['listingId', 'buyerId'] },
         { fields: ['sellerId', 'updatedAt'] },
         { fields: ['buyerId', 'updatedAt'] },
       ],
@@ -127,7 +139,19 @@ function defineModels(sequelize) {
     }
   );
 
-  return { User, Listing, Conversation, Message };
+  const BarterProposal = sequelize.define(
+    'BarterProposal',
+    {
+      initiatorId: { type: DataTypes.STRING, allowNull: false },
+      status: { type: DataTypes.STRING, defaultValue: 'pending' }, // pending | accepted | rejected
+      steps: { type: DataTypes.JSONB, defaultValue: [] },
+      participantIds: { type: DataTypes.ARRAY(DataTypes.STRING), defaultValue: [] },
+      conversationId: { type: DataTypes.STRING, allowNull: true },
+    },
+    { tableName: 'BarterProposals' }
+  );
+
+  return { User, Listing, Conversation, Message, BarterProposal };
 }
 
 module.exports = { createSequelize, defineModels };

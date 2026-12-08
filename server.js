@@ -10,6 +10,8 @@ const authRouter = require('./routes/auth');
 const profileRouter = require('./routes/profile');
 const adminRouter = require('./routes/admin');
 const errorHandler = require('./middleware/errorHandler');
+const barterRouter = require('./routes/barter');
+const { initTelegramBot } = require('./utils/telegramBot');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -19,8 +21,9 @@ app.use(cors({
   exposedHeaders: ['X-Total-Count'],
 }));
 
-app.use(express.json());
 
+app.use(express.json());
+app.use('/barter', barterRouter);
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 
 if (process.env.DELAY_MS) {
@@ -61,14 +64,16 @@ app.use((req, res) => {
 
 app.use(errorHandler);
 
-const server = http.createServer(app);
-initSocket(server);
-
 db.connect()
   .then(() => {
-    server.listen(PORT, () => console.log(`Server running on http://localhost:${PORT}`));
+    const httpServer = http.createServer(app);
+    initSocket(httpServer);
+    initTelegramBot();
+    httpServer.listen(PORT, () => {
+      console.log(`Server running on http://localhost:${PORT} (DB: ${process.env.DB_TYPE || 'postgres'})`);
+    });
   })
   .catch((err) => {
-    console.error(`Ошибка подключения к БД (${db.type}):`, err.message);
+    console.error('Ошибка подключения к БД:', err);
     process.exit(1);
   });

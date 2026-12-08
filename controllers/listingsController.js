@@ -1,10 +1,14 @@
 const db = require('../db');
-
+const { getIO } = require('../sockets');
+const { findBarterChains } = require('../utils/barterGraph');
+const { notifyUserTelegram } = require('../utils/telegramBot');
 
 const ALLOWED_FIELDS = [
-  'title', 'description', 'category', 'price',
+  'title', 'description', 'contactInfo', 'category', 'price',
+  'dealType', 'wantedCategories', 'wantedItems',
   'condition', 'status', 'image', 'tags', 'location',
 ];
+const DEAL_TYPES = ['sale', 'exchange', 'both'];
 const CONDITIONS = ['new', 'used', 'for_parts'];
 const STATUSES = ['available', 'reserved', 'sold'];
 const MAX_PRICE = 99_999_999; 
@@ -31,6 +35,21 @@ function validateListingInput(data, { partial = false } = {}) {
   if (data.price !== undefined) {
     if (typeof data.price !== 'number' || Number.isNaN(data.price) || data.price < 0 || data.price > MAX_PRICE) {
       errors.push(`Поле "price" должно быть числом от 0 до ${MAX_PRICE}`);
+    }
+  }
+
+if (data.dealType !== undefined && !DEAL_TYPES.includes(data.dealType)) {
+  errors.push(`Поле "dealType" должно быть одним из: ${DEAL_TYPES.join(', ')}`);
+}
+if (data.wantedCategories !== undefined) {
+  if (!Array.isArray(data.wantedCategories) || data.wantedCategories.some((c) => typeof c !== 'string')) {
+    errors.push('Поле "wantedCategories" должно быть массивом строк');
+  }
+}
+
+if (data.wantedItems !== undefined) {
+    if (!Array.isArray(data.wantedItems) || data.wantedItems.some((w) => typeof w !== 'string')) {
+      errors.push('Поле "wantedItems" должно быть массивом строк');
     }
   }
 
@@ -70,7 +89,7 @@ function handleDbError(err, res, next) {
 
 exports.getAllListings = async (req, res, next) => {
   try {
-    const { category, status, dealType, search, tag, city, minPrice, maxPrice, sort } = req.query;
+    const { category, status, dealType, search, tag, city, minPrice, maxPrice, sort, sellerId } = req.query;
     const text = (v) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
     const num = (v) => (v !== undefined && v !== '' && Number.isFinite(Number(v)) ? Number(v) : undefined);
 
@@ -83,6 +102,7 @@ exports.getAllListings = async (req, res, next) => {
       dealType: text(dealType),
       tag: text(tag),
       city: text(city),
+      sellerId: text(sellerId),
       search: text(search),
       minPrice: num(minPrice),
       maxPrice: num(maxPrice),
@@ -172,11 +192,13 @@ exports.deleteListing = async (req, res, next) => {
 exports.addComment = async (req, res, next) => {
   try {
     const text = typeof req.body.text === 'string' ? req.body.text.trim() : '';
-    if (!text) {
-      return res.status(400).json({ error: 'Текст комментария обязателен' });
-    }
-    if (text.length > 500) {
-      return res.status(400).json({ error: 'Комментарий не длиннее 500 символов' });
+    if (!text) return res.status(400).json({ error: 'Текст комментария обязателен' });
+    if (text.length > 500) return res.status(400).json({ error: 'Комментарий не длиннее 500 символов' });
+
+    const listing = await db.listings.findById(req.params.id);
+    if (!listing) return res.status(404).json({ error: 'Listing not found' });
+    if (String(listing.sellerId) === String(req.user.id)) {
+      return res.status(403).json({ error: 'Продавец может только отвечать на вопросы покупателей' });
     }
 
     const comment = await db.listings.addComment(req.params.id, {
@@ -184,11 +206,49 @@ exports.addComment = async (req, res, next) => {
       author: req.user.email,
       text,
     });
-    if (!comment) {
-      return res.status(404).json({ error: 'Listing not found' });
+
+    const io = getIO();
+    if (io && listing.sellerId) {
+      io.to(`user:${listing.sellerId}`).emit('comment:new', {
+        listingId: listing.id,
+        listingTitle: listing.title,
+        comment,
+      });
+    }
+
+    if (listing.sellerId) {
+      notifyUserTelegram(
+        listing.sellerId,
+        `💬 Новый вопрос к «${listing.title}» от ${req.user.email}:\n«${text}»`
+      );
     }
 
     res.status(201).json(comment);
+  } catch (err) {
+    handleDbError(err, res, next);
+  }
+};
+
+exports.replyComment = async (req, res, next) => {
+  try {
+    const text = typeof req.body.text === 'string' ? req.body.text.trim() : '';
+    if (!text) return res.status(400).json({ error: 'Текст ответа обязателен' });
+    if (text.length > 500) return res.status(400).json({ error: 'Ответ не длиннее 500 символов' });
+
+    const listing = await db.listings.findById(req.params.id);
+    if (!listing) return res.status(404).json({ error: 'Listing not found' });
+
+    if (String(listing.sellerId) !== String(req.user.id) && req.user.role !== 'admin') {
+      return res.status(403).json({ error: 'Отвечать на вопросы может только продавец этого товара' });
+    }
+
+    const updated = await db.listings.replyComment(req.params.id, req.params.commentId, {
+      author: req.user.email,
+      text,
+    });
+    if (!updated) return res.status(404).json({ error: 'Комментарий не найден' });
+
+    res.status(200).json(updated);
   } catch (err) {
     handleDbError(err, res, next);
   }
@@ -226,6 +286,40 @@ exports.deleteComment = async (req, res, next) => {
 
     await db.listings.removeComment(req.params.id, req.params.commentId);
     res.status(200).json({ message: 'Comment deleted successfully' });
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.getBarterChains = async (req, res, next) => {
+  try {
+    const listing = await db.listings.findById(req.params.id);
+    if (!listing) {
+      return res.status(404).json({ error: 'Объявление не найдено' });
+    }
+    if (listing.dealType === 'sale') {
+      return res.status(400).json({ error: 'Это объявление выставлено только на продажу' });
+    }
+
+    const { rows } = await db.listings.findMany({ status: 'available', limit: 500, offset: 0 });
+    const chains = findBarterChains(listing, rows, 4);
+
+    res.status(200).json({
+      listingId: listing.id,
+      count: chains.length,
+      chains: chains.map((chain) =>
+        chain.map((item) => ({
+          id: item.id,
+          title: item.title,
+          category: item.category,
+          price: item.price,
+          image: item.image,
+          sellerId: item.sellerId,
+          wantedCategories: item.wantedCategories,
+          wantedItems: item.wantedItems,
+        }))
+      ),
+    });
   } catch (err) {
     next(err);
   }
