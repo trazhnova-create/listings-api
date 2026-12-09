@@ -209,6 +209,13 @@ const users = {
   async list() {
     return (await User.findAll({ order: [['createdAt', 'ASC'], ['id', 'ASC']] })).map(plainUser);
   },
+  async remove(id) {
+    if (!isValidId(String(id))) return null;
+    const row = await User.findByPk(id);
+    if (!row) return null;
+    await row.destroy();
+    return true;
+  },
   async removeAll() {
     await User.destroy({ where: {}, truncate: true, restartIdentity: true, cascade: true });
   },
@@ -497,6 +504,13 @@ const barterProposals = {
     if (!row) return null;
     await row.update(data);
     return plainProposal(row);
+  },
+  async remove(id) {
+    if (!isValidId(String(id))) return null;
+    const row = await BarterProposal.findByPk(id);
+    if (!row) return null;
+    await row.destroy();
+    return true;
   },
   async removeAll() {
     await BarterProposal.destroy({ where: {}, truncate: true, restartIdentity: true });

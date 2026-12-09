@@ -39,6 +39,8 @@ const normalize = (item) => ({
 
 export const isCancel = axios.isCancel;
 
+export const deleteBarterProposal = (proposalId) =>
+  api.delete(`/barter/proposals/${proposalId}`);
 
 export function getErrorMessage(err) {
   if (err.response) {
@@ -186,3 +188,11 @@ export async function unlinkTelegramRequest() {
   const { data } = await api.delete('/profile/telegram/link');
   return data;
 }
+
+export async function fetchAdminUsers() {
+  const { data } = await api.get('/admin/users');
+  return data;
+}
+
+export const deleteAdminUser = (userId) =>
+  api.delete(`/admin/users/${userId}`);

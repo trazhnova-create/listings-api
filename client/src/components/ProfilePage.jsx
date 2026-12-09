@@ -6,6 +6,8 @@ import {
   deleteListing,
   createTelegramLinkRequest,
   unlinkTelegramRequest,
+  fetchAdminUsers,
+  deleteAdminUser,
   getErrorMessage,
 } from '../api';
 import { CATEGORIES } from './ListingList';
@@ -21,6 +23,8 @@ function ProfilePage({ onBack }) {
   const [notice, setNotice] = useState('');
   const [tgLink, setTgLink] = useState(null);
   const [tgLinked, setTgLinked] = useState(Boolean(user?.telegramLinked));
+  const [usersList, setUsersList] = useState([]);
+  const [loadingUsers, setLoadingUsers] = useState(false);
 
   useEffect(() => {
     if (!user) return;
@@ -30,6 +34,24 @@ function ProfilePage({ onBack }) {
       .catch((err) => setNotice(getErrorMessage(err)))
       .finally(() => setLoading(false));
   }, [user?.id]);
+
+  useEffect(() => {
+    if (user?.role !== 'admin') return;
+    setLoadingUsers(true);
+    fetchAdminUsers()
+      .then(setUsersList)
+      .catch((err) => setNotice(getErrorMessage(err)))
+      .finally(() => setLoadingUsers(false));
+  }, [user?.role]);
+
+  async function handleDeleteUser(targetId) {
+    try {
+      await deleteAdminUser(targetId);
+      setUsersList((prev) => prev.filter((u) => u.id !== targetId));
+    } catch (err) {
+      setNotice(getErrorMessage(err));
+    }
+  }
 
   async function handleConnectTg() {
     try {
@@ -124,6 +146,43 @@ function ProfilePage({ onBack }) {
           </div>
         </div>
       </div>
+
+      {user.role === 'admin' && (
+        <div style={{ marginTop: '24px', marginBottom: '28px' }}>
+          <h2 className="app__title" style={{ fontSize: '24px' }}>
+            Пользователи системы ({usersList.length})
+          </h2>
+          <p className="app__subtitle">Панель администратора: просмотр и удаление учётных записей</p>
+
+          {loadingUsers ? (
+            <p className="loading-state"><span className="spinner" /> Загрузка пользователей...</p>
+          ) : (
+            <ul className="drawer__list" style={{ marginTop: '12px' }}>
+              {usersList.map((u) => (
+                <li key={u.id} className="drawer-fav">
+                  <div>
+                    <strong>{u.email}</strong>{' '}
+                    {u.role === 'admin' && <span className="role-badge">админ</span>}
+                    <div className="drawer-fav__meta">
+                      Регистрация: {u.createdAt ? new Date(u.createdAt).toLocaleDateString('ru-RU') : '—'}
+                    </div>
+                  </div>
+
+                  {String(u.id) !== String(user.id) && (
+                    <button
+                      type="button"
+                      className="btn-delete"
+                      onClick={() => handleDeleteUser(u.id)}
+                    >
+                      Удалить
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
 
       <h2 className="app__title" style={{ fontSize: '28px', marginTop: '28px' }}>
         Мои размещённые объявления

@@ -76,6 +76,19 @@ function SideDrawer({
     }
   }
 
+  async function handleDeleteProposal(proposalId) {
+    setBusyId(proposalId);
+    setError('');
+    try {
+      await deleteBarterProposal(proposalId);
+      setProposals((prev) => prev.filter((p) => p.id !== proposalId));
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   function openGroupChat(conversationId) {
     const found = conversations.find((c) => c.id === String(conversationId));
     onClose();
@@ -191,6 +204,17 @@ function SideDrawer({
                                 {prop.status === 'accepted' && '🎉 Все согласны!'}
                                 {prop.status === 'pending' && '⏳ Идёт согласование'}
                                 {prop.status === 'rejected' && '❌ Цепочка отклонена'}
+                                {(prop.status !== 'pending' || String(prop.initiatorId) === String(user.id)) && (
+  <button
+    type="button"
+    className="comment-del"
+    disabled={busyId === prop.id}
+    onClick={() => handleDeleteProposal(prop.id)}
+    title={prop.status === 'pending' ? 'Отменить заявку' : 'Удалить из истории'}
+  >
+    ×
+  </button>
+)}
                               </span>
                             </div>
 

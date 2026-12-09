@@ -154,3 +154,24 @@ exports.respondProposal = async (req, res, next) => {
     next(err);
   }
 };
+
+
+exports.deleteProposal = async (req, res, next) => {
+  try {
+    const proposal = await db.barterProposals.findById(req.params.id);
+    if (!proposal) return res.status(404).json({ error: 'Заявка не найдена' });
+
+    const uid = String(req.user.id);
+    if (!proposal.participantIds.includes(uid)) {
+      return res.status(403).json({ error: 'Вы не участник этой цепочки' });
+    }
+    if (proposal.status === 'pending' && String(proposal.initiatorId) !== uid) {
+      return res.status(403).json({ error: 'Отменить активную заявку может только её инициатор' });
+    }
+
+    await db.barterProposals.remove(proposal.id);
+    res.status(200).json({ message: 'Заявка удалена', id: proposal.id });
+  } catch (err) {
+    next(err);
+  }
+};

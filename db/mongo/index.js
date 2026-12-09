@@ -177,6 +177,10 @@ const users = {
   async list() {
     return (await User.find().sort({ createdAt: 1 })).map(plainUser);
   },
+  async remove(id) {
+    if (!isValidId(String(id))) return null;
+    return User.findByIdAndDelete(id);
+  },
   async removeAll() {
     await User.deleteMany({});
   },
@@ -411,6 +415,11 @@ const barterProposals = {
   async update(id, data) {
     const doc = await BarterProposal.findByIdAndUpdate(id, { $set: data }, { new: true });
     return plainProposal(doc);
+  },
+
+  async remove(id) {
+    if (!isValidId(String(id))) return null;
+    return BarterProposal.findByIdAndDelete(id);
   },
 
   async removeAll() {
