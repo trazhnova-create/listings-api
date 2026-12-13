@@ -10,6 +10,11 @@ import {
 import { useAuth } from '../AuthContext';
 import { useChat } from '../ChatContext';
 
+const STATUS_LABELS = {
+  reserved: { text: '🟡 Забронировано', bg: '#fef3c7', color: '#92400e' },
+  sold: { text: '🔴 Продано', bg: '#fee2e2', color: '#991b1b' },
+};
+
 function ListingDetailsModal({ listing, onClose, onOpenBarter }) {
   const { user, openAuth } = useAuth();
   const { startChat } = useChat();
@@ -19,6 +24,8 @@ function ListingDetailsModal({ listing, onClose, onOpenBarter }) {
   const [replyText, setReplyText] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [copied, setCopied] = useState(false);
+  const [showQr, setShowQr] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -31,6 +38,14 @@ function ListingDetailsModal({ listing, onClose, onOpenBarter }) {
   }, [listing.id]);
 
   const isSeller = Boolean(user && details.sellerId && String(details.sellerId) === String(user.id));
+  const shareUrl = `${window.location.origin}/?listing=${details.id}`;
+  const statusBadge = STATUS_LABELS[details.status];
+
+  function handleCopyLink() {
+    navigator.clipboard?.writeText(shareUrl);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  }
 
   async function handleAddComment(e) {
     e.preventDefault();
@@ -111,7 +126,24 @@ function ListingDetailsModal({ listing, onClose, onOpenBarter }) {
       <div className="details-modal" onClick={(e) => e.stopPropagation()}>
         <div className="chat__head">
           <div>
-            <h2 className="chat__title">{details.title}</h2>
+            <h2 className="chat__title">
+              {details.title}{' '}
+              {statusBadge && (
+                <span
+                  style={{
+                    fontSize: '12px',
+                    padding: '3px 8px',
+                    borderRadius: '6px',
+                    background: statusBadge.bg,
+                    color: statusBadge.color,
+                    verticalAlign: 'middle',
+                    marginLeft: '6px',
+                  }}
+                >
+                  {statusBadge.text}
+                </span>
+              )}
+            </h2>
             <p className="chat__online">
               {details.category} · 👁 {details.viewsCount} просм.
             </p>
@@ -159,7 +191,7 @@ function ListingDetailsModal({ listing, onClose, onOpenBarter }) {
               )}
 
               <div className="details-modal__actions">
-                {isExchange && onOpenBarter && (
+                {isExchange && onOpenBarter && details.status !== 'sold' && (
                   <button
                     type="button"
                     className="btn-barter"
@@ -172,7 +204,7 @@ function ListingDetailsModal({ listing, onClose, onOpenBarter }) {
                   </button>
                 )}
 
-                {user && !isSeller && details.sellerId && (
+                {user && !isSeller && details.sellerId && details.status !== 'sold' && (
                   <button
                     type="button"
                     className="btn-chat"
@@ -184,7 +216,36 @@ function ListingDetailsModal({ listing, onClose, onOpenBarter }) {
                     Написать продавцу в чат
                   </button>
                 )}
+
+                <button type="button" className="btn-cancel" onClick={handleCopyLink}>
+                  {copied ? '✓ Ссылка скопирована' : '🔗 Поделиться'}
+                </button>
+                <button type="button" className="btn-cancel" onClick={() => setShowQr((v) => !v)}>
+                  {showQr ? 'Скрыть QR' : '📱 QR-код'}
+                </button>
               </div>
+
+              {showQr && (
+                <div
+                  style={{
+                    marginTop: '12px',
+                    padding: '12px',
+                    background: '#fff',
+                    border: '1px solid var(--border)',
+                    borderRadius: '8px',
+                    textAlign: 'center',
+                  }}
+                >
+                  <img
+                    src={`https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=${encodeURIComponent(shareUrl)}`}
+                    alt="QR-код объявления"
+                    style={{ width: '150px', height: '150px' }}
+                  />
+                  <div style={{ fontSize: '12px', color: '#555', marginTop: '6px' }}>
+                    Отсканируйте камерой телефона, чтобы открыть карточку
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 

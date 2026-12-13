@@ -14,6 +14,12 @@ import { CATEGORIES } from './ListingList';
 import ListingForm from './ListingForm';
 import ListingDetailsModal from './ListingDetailsModal';
 
+const STATUS_FLOW = {
+  available: { next: 'reserved', label: '🟢 Активно' },
+  reserved: { next: 'sold', label: '🟡 Бронь' },
+  sold: { next: 'available', label: '🔴 Продано' },
+};
+
 function ProfilePage({ onBack }) {
   const { user } = useAuth();
   const [myListings, setMyListings] = useState([]);
@@ -85,6 +91,12 @@ function ProfilePage({ onBack }) {
     }
   }
 
+  function handleCycleStatus(item) {
+    const current = item.status || 'available';
+    const nextStatus = STATUS_FLOW[current]?.next || 'available';
+    handleSaveEdit({ ...item, status: nextStatus });
+  }
+
   async function handleDelete(id) {
     try {
       await deleteListing(id);
@@ -116,7 +128,7 @@ function ProfilePage({ onBack }) {
           </div>
           <p className="profile-card__meta">
             Дата регистрации: {user.createdAt ? new Date(user.createdAt).toLocaleDateString('ru-RU') : 'Недавно'} ·
-            Активных объявлений: <b>{myListings.length}</b> ·
+            Моих объявлений: <b>{myListings.length}</b> ·
             В избранном: <b>{user.favoriteIds?.length || 0}</b>
           </p>
 
@@ -187,7 +199,7 @@ function ProfilePage({ onBack }) {
       <h2 className="app__title" style={{ fontSize: '28px', marginTop: '28px' }}>
         Мои размещённые объявления
       </h2>
-      <p className="app__subtitle">Здесь отображаются только ваши товары</p>
+      <p className="app__subtitle">Здесь отображаются только ваши товары (нажмите на статус, чтобы изменить его)</p>
 
       {editingItem && (
         <ListingForm
@@ -210,6 +222,7 @@ function ProfilePage({ onBack }) {
             <li
               key={item.id}
               className="listing-card listing-card--clickable"
+              style={item.status === 'sold' ? { opacity: 0.7 } : undefined}
               onClick={() => setSelectedListing(item)}
             >
               <div className="listing-card__photo">
@@ -239,6 +252,15 @@ function ProfilePage({ onBack }) {
 
               <div className="listing-card__actions" onClick={(e) => e.stopPropagation()}>
                 <button
+                  type="button"
+                  className="btn-cancel"
+                  onClick={() => handleCycleStatus(item)}
+                  title="Нажмите, чтобы переключить статус"
+                >
+                  {STATUS_FLOW[item.status || 'available']?.label}
+                </button>
+                <button
+                  type="button"
                   className="btn-edit"
                   onClick={() => {
                     setEditingItem(item);
@@ -247,7 +269,11 @@ function ProfilePage({ onBack }) {
                 >
                   Изменить
                 </button>
-                <button className="btn-delete" onClick={() => handleDelete(item.id)}>
+                <button
+                  type="button"
+                  className="btn-delete"
+                  onClick={() => handleDelete(item.id)}
+                >
                   Удалить
                 </button>
               </div>

@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { uploadImage, getErrorMessage } from '../api';
+import { uploadImage, fetchListings, getErrorMessage } from '../api';
 
 const DRAFT_KEY = 'listingDraft';
 const EMPTY_FORM = {
@@ -9,14 +9,31 @@ const EMPTY_FORM = {
   description: '',
   contactInfo: '',
   dealType: 'sale',
+  status: 'available',
   wantedItemsText: '',
   image: '',
+};
+
+const CATEGORY_KEYWORDS = {
+  'Электроника': ['iphone', 'телефон', 'смартфон', 'ноутбук', 'macbook', 'гитара', 'наушники', 'монитор', 'ps5', 'xbox', 'планшет', 'камера'],
+  'Мебель': ['стол', 'стул', 'шкаф', 'диван', 'кресло', 'кровать', 'ikea', 'комод', 'полка'],
+  'Одежда': ['куртка', 'кроссовки', 'ботинки', 'пальто', 'худи', 'джинсы', 'пуховик', 'костюм'],
+  'Спорт и отдых': ['велосипед', 'самокат', 'лыжи', 'гантели', 'палатка', 'ролики', 'сноуборд'],
+};
+
+const DESCRIPTION_TEMPLATES = {
+  'Электроника': 'Технически полностью исправен, любые проверки при встрече. Бережное использование.',
+  'Мебель': 'В хорошем состоянии, без критических дефектов. Самовывоз, помогу с выносом.',
+  'Одежда': 'Состояние отличное, носилась аккуратно. Возможна примерка при встрече.',
+  'Спорт и отдых': 'Полностью готов к сезону, всё исправно работает. Осмотр по договорённости.',
+  'Другое': 'Состояние хорошее, аккуратное использование. Пишите в чат, отвечу на вопросы.',
 };
 
 function ListingForm({ onSave, editingItem, onCancelEdit, categories }) {
   const [form, setForm] = useState(EMPTY_FORM);
   const [progress, setProgress] = useState(null);
   const [uploadError, setUploadError] = useState('');
+  const [filling, setFilling] = useState(false);
 
   useEffect(() => {
     if (editingItem) {
@@ -27,6 +44,7 @@ function ListingForm({ onSave, editingItem, onCancelEdit, categories }) {
         description: editingItem.description || '',
         contactInfo: editingItem.contactInfo || '',
         dealType: editingItem.dealType || 'sale',
+        status: editingItem.status || 'available',
         wantedItemsText: (editingItem.wantedItems || []).join(', '),
         image: editingItem.image || '',
       });
@@ -55,6 +73,49 @@ function ListingForm({ onSave, editingItem, onCancelEdit, categories }) {
 
   function updateField(field, value) {
     setForm((prev) => ({ ...prev, [field]: value }));
+  }
+
+  async function handleSmartFill() {
+    const q = form.title.trim().toLowerCase();
+    if (!q || filling) return;
+
+    setFilling(true);
+    try {
+      let detectedCat = form.category;
+      for (const [cat, words] of Object.entries(CATEGORY_KEYWORDS)) {
+        if (categories.includes(cat) && words.some((w) => q.includes(w))) {
+          detectedCat = cat;
+          break;
+        }
+      }
+      if (!detectedCat && categories.length > 0) {
+        detectedCat = categories[categories.length - 1];
+      }
+
+      const nextDescription = form.description.trim()
+        ? form.description
+        : (DESCRIPTION_TEMPLATES[detectedCat] || DESCRIPTION_TEMPLATES['Другое']);
+
+      let nextPrice = form.price;
+      const keyword = q.split(/\s+/)[0];
+      if (keyword.length >= 2) {
+        const { items } = await fetchListings({ search: keyword, limit: 15, offset: 0 });
+        const prices = items.map((i) => Number(i.price)).filter((p) => p > 0);
+        if (prices.length > 0) {
+          nextPrice = String(Math.round(prices.reduce((a, b) => a + b, 0) / prices.length));
+        }
+      }
+
+      setForm((prev) => ({
+        ...prev,
+        category: detectedCat || prev.category,
+        description: nextDescription,
+        price: nextPrice,
+      }));
+    } catch {
+    } finally {
+      setFilling(false);
+    }
   }
 
   async function handleFile(e) {
@@ -94,6 +155,7 @@ function ListingForm({ onSave, editingItem, onCancelEdit, categories }) {
       description: form.description.trim(),
       contactInfo: form.contactInfo.trim(),
       dealType: form.dealType,
+      status: form.status,
       wantedCategories: [],
       wantedItems: parsedWantedItems,
       image: form.image,
@@ -115,6 +177,16 @@ function ListingForm({ onSave, editingItem, onCancelEdit, categories }) {
         required
       />
 
+      <button
+        type="button"
+        className="btn-cancel"
+        onClick={handleSmartFill}
+        disabled={!form.title.trim() || filling}
+        title="Подобрать категорию, среднюю цену и описание по названию"
+      >
+        {filling ? 'Подбор...' : '✨ Автозаполнение'}
+      </button>
+
       <select value={form.category} onChange={(e) => updateField('category', e.target.value)} required>
         <option value="" disabled>Категория</option>
         {categories.map((cat) => (
@@ -127,6 +199,14 @@ function ListingForm({ onSave, editingItem, onCancelEdit, categories }) {
         <option value="exchange">Только обмен (бартер)</option>
         <option value="both">Продажа или обмен</option>
       </select>
+
+      {editingItem && (
+        <select value={form.status} onChange={(e) => updateField('status', e.target.value)}>
+          <option value="available">🟢 Активно</option>
+          <option value="reserved">🟡 Забронировано</option>
+          <option value="sold">🔴 Продано</option>
+        </select>
+      )}
 
       <input
         type="number"

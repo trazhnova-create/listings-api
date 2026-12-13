@@ -88,8 +88,10 @@ function ListingList() {
 
     fetchListings(query, controller.signal)
       .then(({ items, total }) => {
-        setListings(items);
-        setTotal(total);
+        const visibleItems = items.filter((item) => item.status !== 'sold');
+        const hiddenCount = items.length - visibleItems.length;
+        setListings(visibleItems);
+        setTotal(Math.max(0, total - hiddenCount));
       })
       .catch((err) => {
         if (isCancel(err)) return;
@@ -112,8 +114,14 @@ function ListingList() {
       const { items, total } = await fetchListings(query);
       if (keyAtStart !== paramsKeyRef.current) return;
 
-      setListings((prev) => [...prev, ...items.filter((it) => !prev.some((p) => p.id === it.id))]);
-      setTotal(total);
+      const visibleItems = items.filter((item) => item.status !== 'sold');
+      const hiddenCount = items.length - visibleItems.length;
+
+      setListings((prev) => [
+        ...prev,
+        ...visibleItems.filter((it) => !prev.some((p) => p.id === it.id)),
+      ]);
+      setTotal(Math.max(0, total - hiddenCount));
     } catch (err) {
       notify(`Не удалось загрузить ещё: ${getErrorMessage(err)}`);
     } finally {
@@ -178,7 +186,12 @@ function ListingList() {
 
     try {
       const saved = await updateListing(id, payload);
-      setListings((prev) => prev.map((item) => (item.id === id ? saved : item)));
+      if (saved.status === 'sold') {
+        setListings((prev) => prev.filter((item) => item.id !== id));
+        setTotal((t) => Math.max(0, t - 1));
+      } else {
+        setListings((prev) => prev.map((item) => (item.id === id ? saved : item)));
+      }
       emitStats();
     } catch (err) {
       setListings((prev) => prev.map((item) => (item.id === id ? previous : item)));
@@ -191,17 +204,18 @@ function ListingList() {
       openAuth();
       return Promise.resolve();
     }
-const payload = {
-   title: data.title,
-   category: data.category,
-   price: data.price,
-   description: data.description,
-   contactInfo: data.contactInfo,
-   dealType: data.dealType,
-   wantedCategories: data.wantedCategories,
-   wantedItems: data.wantedItems,
-   image: data.image,
- };
+    const payload = {
+      title: data.title,
+      category: data.category,
+      price: data.price,
+      description: data.description,
+      contactInfo: data.contactInfo,
+      dealType: data.dealType,
+      status: data.status || 'available',
+      wantedCategories: data.wantedCategories,
+      wantedItems: data.wantedItems,
+      image: data.image,
+    };
 
     if (data.id) {
       setEditingItem(null);
@@ -266,64 +280,77 @@ const payload = {
             const isFav = Boolean(user?.favoriteIds?.includes(item.id));
             return (
               <li
-           key={item.id}
-           className={`listing-card listing-card--clickable${item.pending ? ' listing-card--pending' : ''}`}
-           onClick={() => !item.pending && setSelectedListing(item)}
-         >
-           <div className="listing-card__photo">
-             {item.image ? (
-               <img src={item.image} alt={item.title} />
-             ) : (
-               <span className="listing-card__photo-placeholder">
-                 {item.title.charAt(0).toUpperCase()}
-               </span>
-             )}
+                key={item.id}
+                className={`listing-card listing-card--clickable${item.pending ? ' listing-card--pending' : ''}`}
+                style={item.status === 'sold' ? { opacity: 0.7 } : undefined}
+                onClick={() => !item.pending && setSelectedListing(item)}
+              >
+                <div className="listing-card__photo">
+                  {item.image ? (
+                    <img src={item.image} alt={item.title} />
+                  ) : (
+                    <span className="listing-card__photo-placeholder">
+                      {item.title.charAt(0).toUpperCase()}
+                    </span>
+                  )}
 
-             {user && !item.pending && (
-               <button
-                 type="button"
-                 className={`fav-btn${isFav ? ' fav-btn--active' : ''}`}
-                 onClick={(e) => {
-                   e.stopPropagation();
-                   handleToggleFavorite(item.id);
-                 }}
-                 title={isFav ? 'Убрать из избранного' : 'В избранное'}
-               >
-                 <svg width="18" height="18" viewBox="0 0 24 24" fill={isFav ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2.2">
-                   <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
-                 </svg>
-               </button>
-             )}
-           </div>
+                  {user && !item.pending && (
+                    <button
+                      type="button"
+                      className={`fav-btn${isFav ? ' fav-btn--active' : ''}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleToggleFavorite(item.id);
+                      }}
+                      title={isFav ? 'Убрать из избранного' : 'В избранное'}
+                    >
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill={isFav ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2.2">
+                        <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
+                      </svg>
+                    </button>
+                  )}
+                </div>
 
-           <div className="listing-card__body">
-             <span className="listing-card__title">{item.title}</span>
-             <div className="listing-card__meta">
-               <span className="listing-card__price">
-                 {item.dealType === 'exchange'
-                   ? (item.price > 0 ? `Обмен (≈ ${item.price.toLocaleString('ru-RU')} Br)` : 'Обмен')
-                   : `${item.price.toLocaleString('ru-RU')} Br`}
-               </span>
-               <span className="listing-card__category">{item.category}</span>
-             </div>
-             {item.description && (
-               <p className="listing-card__snippet">{item.description}</p>
-             )}
-             {(item.dealType === 'exchange' || item.dealType === 'both') &&
-               (item.wantedItems?.length > 0 || item.wantedCategories?.length > 0) && (
-                 <div className="listing-card__barter-info">
-                   ⇄ Обмен на: {(item.wantedItems?.length ? item.wantedItems : item.wantedCategories).join(', ')}
-                 </div>
-               )}
-           </div>
+                <div className="listing-card__body">
+                  <span className="listing-card__title">
+                    {item.title}{' '}
+                    {item.status === 'reserved' && (
+                      <span className="role-badge" style={{ background: '#f59e0b', marginLeft: '4px' }}>
+                        Бронь
+                      </span>
+                    )}
+                    {item.status === 'sold' && (
+                      <span className="role-badge" style={{ background: '#6b7280', marginLeft: '4px' }}>
+                        Продано
+                      </span>
+                    )}
+                  </span>
+                  <div className="listing-card__meta">
+                    <span className="listing-card__price">
+                      {item.dealType === 'exchange'
+                        ? (item.price > 0 ? `Обмен (≈ ${item.price.toLocaleString('ru-RU')} Br)` : 'Обмен')
+                        : `${item.price.toLocaleString('ru-RU')} Br`}
+                    </span>
+                    <span className="listing-card__category">{item.category}</span>
+                  </div>
+                  {item.description && (
+                    <p className="listing-card__snippet">{item.description}</p>
+                  )}
+                  {(item.dealType === 'exchange' || item.dealType === 'both') &&
+                    (item.wantedItems?.length > 0 || item.wantedCategories?.length > 0) && (
+                      <div className="listing-card__barter-info">
+                        ⇄ Обмен на: {(item.wantedItems?.length ? item.wantedItems : item.wantedCategories).join(', ')}
+                      </div>
+                    )}
+                </div>
 
                 <div className="listing-card__actions" onClick={(e) => e.stopPropagation()}>
-                  {!item.pending && (item.dealType === 'exchange' || item.dealType === 'both') && (
+                  {!item.pending && item.status !== 'sold' && (item.dealType === 'exchange' || item.dealType === 'both') && (
                     <button className="btn-barter" onClick={() => setBarterItem(item)}>
                       ⇄ Цепочка обмена
                     </button>
                   )}
-                  {user && !item.pending && item.sellerId && item.sellerId !== user.id && (
+                  {user && !item.pending && item.status !== 'sold' && item.sellerId && item.sellerId !== user.id && (
                     <button className="btn-chat" onClick={() => startChat(item)}>
                       Написать продавцу
                     </button>
@@ -404,13 +431,13 @@ const payload = {
         <BarterModal listing={barterItem} onClose={() => setBarterItem(null)} />
       )}
 
-{selectedListing && (
-     <ListingDetailsModal
-       listing={selectedListing}
-       onClose={() => setSelectedListing(null)}
-       onOpenBarter={(item) => setBarterItem(item)}
-     />
-   )}
+      {selectedListing && (
+        <ListingDetailsModal
+          listing={selectedListing}
+          onClose={() => setSelectedListing(null)}
+          onOpenBarter={(item) => setBarterItem(item)}
+        />
+      )}
 
       {notice && (
         <div className="toast" role="alert">

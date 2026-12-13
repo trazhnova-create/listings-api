@@ -98,7 +98,7 @@ exports.getAllListings = async (req, res, next) => {
 
     const { rows, total } = await db.listings.findMany({
       category: text(category),
-      status: text(status),
+      status: text(status) || (text(sellerId) ? undefined : 'available'),
       dealType: text(dealType),
       tag: text(tag),
       city: text(city),

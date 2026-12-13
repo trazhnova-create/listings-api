@@ -4,7 +4,8 @@ import { AuthProvider, useAuth } from './AuthContext';
 import { ChatProvider, useChat } from './ChatContext';
 import ListingList from './components/ListingList';
 import AuthModal from './components/AuthModal';
-import { fetchListings } from './api';
+import ListingDetailsModal from './components/ListingDetailsModal';
+import { fetchListings, fetchListingById } from './api';
 import ProfilePage from './components/ProfilePage';
 
 function HeroStats() {
@@ -19,12 +20,11 @@ function HeroStats() {
         const categories = new Set(items.map((i) => i.category)).size;
         if (alive) setStats({ total, categories });
       } catch {
-        
+        // Игнорируем ошибку статистики
       }
     }
 
     load();
-    
     window.addEventListener('listings:changed', load);
     return () => {
       alive = false;
@@ -54,7 +54,30 @@ function Shell() {
   const { user, logout, openAuth } = useAuth();
   const { openDrawer, unreadTotal, unansweredComments } = useChat();
   const [page, setPage] = useState('home');
-  
+  const [theme, setTheme] = useState(() => localStorage.getItem('theme') || 'light');
+  const [sharedListing, setSharedListing] = useState(null);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    localStorage.setItem('theme', theme);
+  }, [theme]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const sharedId = params.get('listing');
+    if (sharedId) {
+      fetchListingById(sharedId)
+        .then(setSharedListing)
+        .catch(() => {});
+    }
+  }, []);
+
+  function handleCloseShared() {
+    setSharedListing(null);
+    const url = new URL(window.location.href);
+    url.searchParams.delete('listing');
+    window.history.replaceState({}, '', url);
+  }
 
   return (
     <>
@@ -65,44 +88,52 @@ function Shell() {
       <header className="topbar">
         <div className="topbar__inner">
           <span
-         className="topbar__logo"
-         style={{ cursor: 'pointer' }}
-         onClick={() => setPage('home')}
-       >
-         Барахолка
-       </span>
-       <span className="topbar__tagline">вещи с историей — по-соседски</span>
+            className="topbar__logo"
+            style={{ cursor: 'pointer' }}
+            onClick={() => setPage('home')}
+          >
+            Барахолка
+          </span>
+          <span className="topbar__tagline">вещи с историей — по-соседски</span>
 
-       <div className="topbar__user">
-         {user ? (
-           <>
-             <button
-  type="button"
-  className="topbar__profile-btn"
-  onClick={() => setPage(page === 'profile' ? 'home' : 'profile')}
-  title="Мой профиль и мои объявления"
->
-  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
-    <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
-    <circle cx="12" cy="7" r="4" />
-  </svg>
-  <span>{user.email}</span>
-  {unansweredComments > 0 && (
-    <b className="badge" title="Новые вопросы к вашим объявлениям">
-      {unansweredComments}
-    </b>
-  )}
-  {user.role === 'admin' && <b className="role-badge">админ</b>}
-</button>
-             <button onClick={() => openDrawer('favorites')}>
-               ☰ Меню {unreadTotal > 0 && <b className="badge">{unreadTotal}</b>}
-             </button>
-             <button onClick={() => { setPage('home'); logout(); }}>Выйти</button>
-           </>
-         ) : (
-           <button onClick={openAuth}>Войти</button>
-         )}
-       </div>
+          <div className="topbar__user">
+            <button
+              type="button"
+              onClick={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+              title={theme === 'light' ? 'Включить тёмную тему' : 'Включить светлую тему'}
+            >
+              {theme === 'light' ? '🌙' : '☀️'}
+            </button>
+
+            {user ? (
+              <>
+                <button
+                  type="button"
+                  className="topbar__profile-btn"
+                  onClick={() => setPage(page === 'profile' ? 'home' : 'profile')}
+                  title="Мой профиль и мои объявления"
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                    <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+                    <circle cx="12" cy="7" r="4" />
+                  </svg>
+                  <span>{user.email}</span>
+                  {unansweredComments > 0 && (
+                    <b className="badge" title="Новые вопросы к вашим объявлениям">
+                      {unansweredComments}
+                    </b>
+                  )}
+                  {user.role === 'admin' && <b className="role-badge">админ</b>}
+                </button>
+                <button onClick={() => openDrawer('favorites')}>
+                  ☰ Меню {unreadTotal > 0 && <b className="badge">{unreadTotal}</b>}
+                </button>
+                <button onClick={() => { setPage('home'); logout(); }}>Выйти</button>
+              </>
+            ) : (
+              <button onClick={openAuth}>Войти</button>
+            )}
+          </div>
         </div>
         <div className="ornament-border" />
       </header>
@@ -166,12 +197,12 @@ function Shell() {
       </div>
 
       <main className="app">
-     {page === 'profile' && user ? (
-       <ProfilePage onBack={() => setPage('home')} />
-     ) : (
-       <ListingList />
-     )}
-   </main>
+        {page === 'profile' && user ? (
+          <ProfilePage onBack={() => setPage('home')} />
+        ) : (
+          <ListingList />
+        )}
+      </main>
 
       <div className="ornament-border" />
       <footer className="footer">
@@ -188,6 +219,13 @@ function Shell() {
       </footer>
 
       <AuthModal />
+
+      {sharedListing && (
+        <ListingDetailsModal
+          listing={sharedListing}
+          onClose={handleCloseShared}
+        />
+      )}
     </>
   );
 }
