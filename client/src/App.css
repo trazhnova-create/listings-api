@@ -1157,44 +1157,76 @@
 
 
 @media (max-width: 768px) {
+  html, body {
+    overflow-x: hidden;
+  }
+
+  .page-decoration {
+    display: none;
+  }
+
   .topbar__inner {
-    padding: 16px 18px;
+    padding: 12px 14px;
+    gap: 10px;
   }
 
   .topbar__logo {
-    font-size: 24px;
+    font-size: 22px;
   }
 
   .topbar__tagline {
     display: none;
   }
 
+  .topbar__user {
+    width: 100%;
+    margin-left: 0;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .topbar__profile-btn span {
+    max-width: 135px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    display: inline-block;
+  }
+
+  .topbar__user button {
+    padding: 6px 10px;
+    font-size: 12px;
+  }
+
   .hero__title {
-    font-size: 34px;
+    font-size: 32px;
   }
 
   .hero__subtitle {
-    font-size: 15px;
+    font-size: 14px;
+    margin-bottom: 22px;
   }
 
   .hero__content {
-    padding: 36px 18px 40px;
+    padding: 28px 14px 32px;
   }
 
   .hero__stats {
-    gap: 24px;
+    gap: 20px;
   }
 
   .hero__stat-num {
-    font-size: 26px;
+    font-size: 24px;
   }
 
   .app {
-    padding: 28px 18px 60px;
+    padding: 22px 14px 56px;
+    max-width: 100%;
   }
 
   .app__title {
-    font-size: 28px;
+    font-size: 24px;
   }
 
   .listing-list {
@@ -1202,15 +1234,32 @@
   }
 
   .listing-form {
-    padding: 18px;
+    padding: 16px;
+    box-shadow: 4px 4px 0 var(--red);
   }
 
   .listing-filters {
     padding: 12px;
   }
 
-  .page-decoration {
-    display: none;
+  .listing-filters__search,
+  .listing-filters__price,
+  .listing-filters select {
+    width: 100%;
+    flex: 1 1 100%;
+  }
+
+  .profile-card {
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 16px;
+    gap: 12px;
+    box-shadow: 4px 4px 0 var(--red);
+  }
+
+  .profile-card__email {
+    font-size: 17px;
+    word-break: break-all;
   }
 
   .footer__inner {
@@ -1227,6 +1276,11 @@
 @media (max-width: 480px) {
   .listing-card__actions {
     width: 100%;
+    padding: 10px 12px;
+  }
+
+  .listing-card__actions button {
+    flex: 1 1 100%;
   }
 
   .listing-form__buttons {
@@ -1235,6 +1289,14 @@
 
   .listing-form__buttons button {
     flex: 1;
+  }
+
+  .chat {
+    height: 92vh;
+  }
+
+  .modal {
+    padding: 20px 16px;
   }
 }
 
